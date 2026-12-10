@@ -11,6 +11,9 @@ import {
 // Gallery geometry levels (world units)
 export const FLOOR_Y = -2.4;
 const PLINTH_TOP = -1.1; // just below the bottle's base
+// Must stay one constant array: an inline one makes the reflector allocate new
+// render targets on every re-render, without freeing the old ones
+const REFLECTION_BLUR = [240, 60];
 
 function createWoodSlatTexture() {
   const width = 512;
@@ -500,7 +503,6 @@ export default function Atmosphere({
   const targetSecondary = useMemo(() => new THREE.Color(), []);
   const targetBeam = useMemo(() => new THREE.Color(), []);
   const targetGold = useMemo(() => new THREE.Color(), []);
-  const targetWall = useMemo(() => new THREE.Color(), []);
   const targetStone = useMemo(() => new THREE.Color(), []);
   const plinthRef = useRef();
   const stoneMat = useMemo(
@@ -525,8 +527,8 @@ export default function Atmosphere({
     []
   );
 
-  // Gallery architecture: matte plaster back wall with soft diagonal window
-  // light, a stone floor, and a stone plinth the bottle stands on.
+  // Gallery architecture: plaster and wood walls, a stone floor, and a stone
+  // plinth the bottle stands on.
   const WALL_W = 22;
   const WALL_H = 12;
   const WALL_Y = FLOOR_Y - 0.2 + WALL_H / 2;
@@ -570,68 +572,6 @@ export default function Atmosphere({
       }),
     []
   );
-  const FLOOR_LOCAL = 0.2; // floor height measured from the wall's bottom edge
-  const wallMat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        // Opaque on purpose: three.js draws transmissive glass before the
-        // transparent queue, and the GLB glass doesn't write depth, so a
-        // transparent wall would be painted over the bottles afterwards.
-        uniforms: {
-          uBg: { value: new THREE.Color(theme.bgHex) },
-          uColor: { value: new THREE.Color(theme.wallHex) },
-          uWarm: { value: new THREE.Color(theme.rimLight) },
-          uCool: { value: new THREE.Color(theme.keyLight) },
-          uFloor: { value: FLOOR_LOCAL / WALL_H }
-        },
-        vertexShader: /* glsl */ `
-          varying vec2 vUv;
-          void main() {
-            vUv = uv;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: /* glsl */ `
-          uniform vec3 uBg;
-          uniform vec3 uColor;
-          uniform vec3 uWarm;
-          uniform vec3 uCool;
-          uniform float uFloor;
-          varying vec2 vUv;
-
-          void main() {
-            vec2 p = vec2((vUv.x - 0.5) * ${WALL_W.toFixed(1)}, vUv.y * ${WALL_H.toFixed(1)});
-            float y = vUv.y;
-
-            // Matte plaster base with a very fine, static grain
-            float grain = fract(sin(dot(floor(vUv * 900.0), vec2(12.9898, 78.233))) * 43758.5453);
-            vec3 col = uColor * (0.97 + grain * 0.06);
-
-            // Soft diagonal window light falling across the wall from upper right
-            float s = dot(p, normalize(vec2(-0.78, 0.62)));
-            float shafts = exp(-pow((s - 1.2) / 0.9, 2.0)) + 0.7 * exp(-pow((s + 1.6) / 0.6, 2.0));
-            float shaftMask = smoothstep(-2.0, 3.5, p.x) * smoothstep(${FLOOR_LOCAL.toFixed(2)}, 4.0, p.y);
-            col += uWarm * uColor * 0.55 * shafts * shaftMask;
-
-            // Quiet ambient tint from the fragrance key colour, low on the left
-            col += uCool * 0.025 * exp(-dot(p - vec2(-5.0, 3.0), p - vec2(-5.0, 3.0)) * 0.06);
-
-            // Darker toward the ceiling, soft contact shadow at the floor line
-            col *= mix(0.6, 1.0, 1.0 - smoothstep(0.35, 1.0, y));
-            col *= mix(0.5, 1.0, smoothstep(uFloor, uFloor + 0.08, y));
-
-            // Dissolve side and top edges into the scene background colour
-            float alpha = smoothstep(0.0, 0.12, vUv.x) * (1.0 - smoothstep(0.88, 1.0, vUv.x))
-                        * (1.0 - smoothstep(0.85, 1.0, y));
-            gl_FragColor = vec4(mix(uBg, col, alpha), 1.0);
-            #include <tonemapping_fragment>
-            #include <colorspace_fragment>
-          }
-        `
-      }),
-    []
-  );
-
   useFrame((state) => {
     const t = reducedMotion ? 0 : state.clock.elapsedTime;
 
@@ -661,13 +601,7 @@ export default function Atmosphere({
       particlesRef.current.rotation.y = t * 0.025;
     }
 
-    // Wall and plinth materials ease between each fragrance's exhibition space
-    targetWall.set(theme.bgHex);
-    wallMat.uniforms.uBg.value.lerp(targetWall, 0.04);
-    targetWall.set(theme.wallHex);
-    wallMat.uniforms.uColor.value.lerp(targetWall, 0.04);
-    wallMat.uniforms.uWarm.value.lerp(targetGold, 0.04);
-    wallMat.uniforms.uCool.value.lerp(targetBeam, 0.04);
+    // Plinth material eases between each fragrance's exhibition space
     targetStone.set(theme.stoneHex);
     stoneMat.color.lerp(targetStone, 0.04);
 
@@ -802,7 +736,7 @@ export default function Atmosphere({
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, FLOOR_Y, 0]} receiveShadow>
         <circleGeometry args={[16, 48]} />
         <MeshReflectorMaterial
-          blur={[240, 60]}
+          blur={REFLECTION_BLUR}
           resolution={256}
           mixBlur={0.9}
           mixStrength={0.35}

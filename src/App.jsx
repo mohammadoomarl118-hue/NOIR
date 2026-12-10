@@ -37,7 +37,10 @@ export default function App() {
   const [activeFragrance, setActiveFragrance] = useState('original');
   const [modalOpen, setModalOpen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
-  const [scrollPercent, setScrollPercent] = useState(0);
+  // The scroll indicator is written straight to the DOM: React state here would
+  // re-render the whole 3D scene on every 1% of scroll.
+  const progressBarRef = useRef(null);
+  const progressLabelRef = useRef(null);
 
   // Detect prefers-reduced-motion
   useEffect(() => {
@@ -58,7 +61,11 @@ export default function App() {
         scrub: 0.6,
         onUpdate: (self) => {
           scrollProgressRef.current = self.progress;
-          setScrollPercent(Math.round(self.progress * 100));
+          const percent = Math.round(self.progress * 100);
+          if (progressBarRef.current) progressBarRef.current.style.height = `${percent}%`;
+          if (progressLabelRef.current) {
+            progressLabelRef.current.textContent = String(percent).padStart(2, '0');
+          }
         }
       });
 
@@ -136,6 +143,7 @@ export default function App() {
         scrollProgressRef={scrollProgressRef}
         activeFragrance={activeFragrance}
         reducedMotion={reducedMotion}
+        paused={modalOpen}
       />
 
       {/* Minimal Luxury Top Navigation */}
@@ -180,12 +188,13 @@ export default function App() {
       <div className="fixed right-5 top-1/2 -translate-y-1/2 z-30 hidden lg:flex flex-col items-center gap-3 pointer-events-none">
         <div className="w-[1px] h-28 bg-[#F5F0E6]/15 relative overflow-hidden">
           <div
+            ref={progressBarRef}
             className="w-full bg-gradient-to-b from-[#1fa87a] to-[#D4AF37] transition-all duration-150"
-            style={{ height: `${scrollPercent}%` }}
+            style={{ height: '0%' }}
           />
         </div>
-        <span className="text-[9px] tracking-[0.25em] text-[#D4AF37]/75 font-mono">
-          {String(scrollPercent).padStart(2, '0')}
+        <span ref={progressLabelRef} className="text-[9px] tracking-[0.25em] text-[#D4AF37]/75 font-mono">
+          00
         </span>
       </div>
 

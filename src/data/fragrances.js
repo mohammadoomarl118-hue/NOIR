@@ -118,7 +118,7 @@ export const FRAGRANCES = [
     },
     concentration: '26% Extrait de Parfum',
     origin: 'Calabria & Sicily',
-    modelPath: '/models/noir-citrus.glb',
+    modelPath: '/models/noir-citrus-moderate.glb',
     theme: {
       id: 'citrus',
       bgHex: '#1a1812',

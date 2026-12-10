@@ -1,5 +1,5 @@
 import React, { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { getLuxuryStickerTextures } from '../../utils/proceduralTextures';
@@ -10,7 +10,7 @@ const MODEL_MAP = {
   original: '/models/noir-original.glb',
   oud: '/models/noir-oud.glb',
   elle: '/models/noir-elle.glb',
-  citrus: '/models/noir-citrus.glb'
+  citrus: '/models/noir-citrus-moderate.glb'
 };
 
 // Idle float character per fragrance (kept deliberately subtle)
@@ -21,10 +21,9 @@ const FLOAT_STYLE = {
   citrus: { speed: 1.5, amp: 0.034, sway: 0.006 }
 };
 
-// Preload all 4 optimized Draco GLBs with local decoder
-Object.values(MODEL_MAP).forEach((path) => {
-  useGLTF.preload(path, DRACO_PATH);
-});
+// Only the opening bottle is fetched up front; the others load one at a time
+// once it is on screen (see PerfumeBottle below).
+useGLTF.preload(MODEL_MAP.original, DRACO_PATH);
 
 /**
  * Computes bounding box strictly from actual Mesh nodes so stray Blender
@@ -125,58 +124,15 @@ function seatOriginalSticker(scene) {
 }
 
 const ORIGINAL_LABEL_URL = '/textures/noir-original-label.webp';
-const ELLE_LABEL_URL = '/textures/noir-elle-label.png';
+const ELLE_LABEL_URL = '/textures/noir-elle-label.webp';
 
+// Already trimmed and fitted to 768x1024 (source art: design/noir-elle-label.png)
 let cachedElleTex = null;
 function getElleLabelTexture() {
   if (cachedElleTex) return cachedElleTex;
-  const canvas = document.createElement('canvas');
-  canvas.width = 768;
-  canvas.height = 1024;
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = new THREE.TextureLoader().load(ELLE_LABEL_URL);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
-
-  const img = new Image();
-  img.onload = () => {
-    const tmp = document.createElement('canvas');
-    tmp.width = img.naturalWidth;
-    tmp.height = img.naturalHeight;
-    const tCtx = tmp.getContext('2d');
-    tCtx.drawImage(img, 0, 0);
-    const { data, width, height } = tCtx.getImageData(0, 0, tmp.width, tmp.height);
-
-    // Trim only the outer white margin around the gold label rectangle
-    let minX = width, minY = height, maxX = 0, maxY = 0;
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const i = (y * width + x) * 4;
-        if (data[i + 3] > 20 && (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245)) {
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
-      }
-    }
-    const sw = Math.max(1, maxX - minX + 1);
-    const sh = Math.max(1, maxY - minY + 1);
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Preserve exact aspect ratio of the trimmed label artwork inside 768x1024
-    const aspect = sw / sh;
-    let dw = canvas.width;
-    let dh = dw / aspect;
-    if (dh > canvas.height) {
-      dh = canvas.height;
-      dw = dh * aspect;
-    }
-    ctx.drawImage(img, minX, minY, sw, sh, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-    tex.needsUpdate = true;
-  };
-  img.src = ELLE_LABEL_URL;
-
   cachedElleTex = tex;
   return tex;
 }
@@ -329,6 +285,28 @@ function fixMaterial(m, fragranceId) {
   return mat;
 }
 
+// Free vertex data nothing reads (extra UV sets, tangents without a normal
+// map) before it is uploaded to the GPU. UV channel 0 is always kept.
+function trimUnusedAttributes(root) {
+  const users = new Map();
+  root.traverse((n) => {
+    if (!n.isMesh) return;
+    users.set(n.geometry, [...(users.get(n.geometry) || []), ...[].concat(n.material)]);
+  });
+  users.forEach((mats, geo) => {
+    const channels = new Set(
+      mats.flatMap((m) => Object.values(m).filter((v) => v?.isTexture).map((t) => t.channel))
+    );
+    Object.keys(geo.attributes).forEach((name) => {
+      const uv = name.match(/^(?:uv|texcoord_)(\d)$/);
+      if (uv && uv[1] !== '0' && !channels.has(Number(uv[1]))) geo.deleteAttribute(name);
+    });
+    if (!mats.some((m) => m.normalMap || m.clearcoatNormalMap || m.anisotropy > 0)) {
+      geo.deleteAttribute('tangent');
+    }
+  });
+}
+
 class ModelErrorBoundary extends Component {
   constructor(props) {
     super(props);
@@ -336,6 +314,9 @@ class ModelErrorBoundary extends Component {
   }
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+  componentDidCatch() {
+    this.props.onError?.(); // let the fallback shape be shown for this bottle
   }
   render() {
     if (this.state.hasError) {
@@ -350,7 +331,7 @@ class ModelErrorBoundary extends Component {
   }
 }
 
-function ModelInstance({ fragranceId, capLiftRef, reducedMotion }) {
+function ModelInstance({ fragranceId, capLiftRef, reducedMotion, onPlaced }) {
   const modelPath = MODEL_MAP[fragranceId] || MODEL_MAP.original;
   const { scene: gltfScene } = useGLTF(modelPath, DRACO_PATH);
 
@@ -401,6 +382,7 @@ function ModelInstance({ fragranceId, capLiftRef, reducedMotion }) {
         if (node.material.userData.liquid) node.renderOrder = -1;
       }
     });
+    trimUnusedAttributes(clone);
     return clone;
   }, [gltfScene, fragranceId]);
 
@@ -435,7 +417,10 @@ function ModelInstance({ fragranceId, capLiftRef, reducedMotion }) {
 
     // Compute normalized front-face sticker placement for OUD, ÉLLE, and CITRUS
     if (fragranceId !== 'original') {
-      const normBox = computeMeshBox(clonedScene);
+      // Same bounds as re-reading every vertex: the box above, scaled and centred
+      const normBox = box.clone();
+      normBox.min.sub(centre).multiplyScalar(scale);
+      normBox.max.sub(centre).multiplyScalar(scale);
       const normSize = normBox.getSize(new THREE.Vector3());
       let targetMesh = null;
 
@@ -555,6 +540,7 @@ function ModelInstance({ fragranceId, capLiftRef, reducedMotion }) {
       capNodeRef.current = cap;
       capBaseYRef.current = cap.position.y;
     }
+    onPlaced?.();
   }, [clonedScene, fragranceId]);
 
   useFrame((state, delta) => {
@@ -606,30 +592,127 @@ function ModelInstance({ fragranceId, capLiftRef, reducedMotion }) {
   );
 }
 
+// One bottle's group. Once its model is placed it is "warmed up" while still
+// hidden (shaders compiled, geometry and textures sent to the GPU), so the first
+// switch to it does not freeze the page.
+function ModelSlot({ fragranceId, visible, onReady, onWarmed, capLiftRef, reducedMotion }) {
+  const { gl, scene, camera } = useThree();
+  const groupRef = useRef();
+  const warmPendingRef = useRef(false);
+  const [placed, setPlaced] = useState(false);
+
+  const handlePlaced = () => {
+    setPlaced(true);
+    onReady(fragranceId);
+  };
+
+  useEffect(() => {
+    if (!placed) return undefined;
+    let cancelled = false;
+    // Next frame, so the label mesh has mounted too
+    const raf = requestAnimationFrame(async () => {
+      try {
+        await gl.compileAsync(groupRef.current, camera, scene);
+      } catch {
+        // Compiling early is only an optimisation
+      }
+      if (!cancelled) warmPendingRef.current = true;
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [placed, gl, scene, camera]);
+
+  // One off-screen-in-effect draw: it runs before the normal render of the same
+  // frame, which paints over it, so nothing is ever seen.
+  useFrame(() => {
+    if (!warmPendingRef.current) return;
+    warmPendingRef.current = false;
+    const group = groupRef.current;
+    if (!group.visible) {
+      const shown = group.parent.children.filter((c) => c !== group && c.visible);
+      const culled = [];
+      group.traverse((n) => {
+        if (n.isMesh && n.frustumCulled) {
+          n.frustumCulled = false;
+          culled.push(n);
+        }
+      });
+      shown.forEach((c) => (c.visible = false));
+      group.visible = true;
+      gl.render(scene, camera);
+      group.visible = false;
+      shown.forEach((c) => (c.visible = true));
+      culled.forEach((n) => (n.frustumCulled = true));
+    }
+    onWarmed(fragranceId);
+  });
+
+  return (
+    <group ref={groupRef} visible={visible}>
+      <ModelErrorBoundary onError={() => onReady(fragranceId)}>
+        <Suspense fallback={null}>
+          <ModelInstance
+            fragranceId={fragranceId}
+            capLiftRef={capLiftRef}
+            reducedMotion={reducedMotion}
+            onPlaced={handlePlaced}
+          />
+        </Suspense>
+      </ModelErrorBoundary>
+    </group>
+  );
+}
+
 export default function PerfumeBottle({
   activeFragrance = 'original',
   capLiftRef,
   bottleGroupRef,
   reducedMotion = false
 }) {
+  const [requested, setRequested] = useState(['original']);
+  const [ready, setReady] = useState([]);
+  const [warmed, setWarmed] = useState([]);
+  const shownRef = useRef(activeFragrance);
+
+  const addTo = (setter) => (id) =>
+    setter((list) => (list.includes(id) ? list : [...list, id]));
+  const handleReady = addTo(setReady);
+  const handleWarmed = addTo(setWarmed);
+
+  // A fragrance the visitor selects is loaded straight away
+  useEffect(() => {
+    addTo(setRequested)(activeFragrance);
+  }, [activeFragrance]);
+
+  // The rest load one by one, each after the previous is warmed and the browser is idle
+  useEffect(() => {
+    if (!requested.every((id) => warmed.includes(id))) return undefined;
+    const next = Object.keys(MODEL_MAP).find((id) => !requested.includes(id));
+    if (!next) return undefined;
+    const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 300));
+    const cancel = window.cancelIdleCallback || clearTimeout;
+    const handle = idle(() => addTo(setRequested)(next), { timeout: 2000 });
+    return () => cancel(handle);
+  }, [requested, warmed]);
+
+  // Keep the previous bottle on screen until the selected one is ready
+  if (ready.includes(activeFragrance)) shownRef.current = activeFragrance;
+
   return (
     <group ref={bottleGroupRef} position={[0, 0.15, 0]}>
-      <ModelErrorBoundary>
-        <Suspense fallback={null}>
-          {Object.keys(MODEL_MAP).map((fragId) => {
-            const isVisible = fragId === activeFragrance;
-            return (
-              <group key={fragId} visible={isVisible}>
-                <ModelInstance
-                  fragranceId={fragId}
-                  capLiftRef={capLiftRef}
-                  reducedMotion={reducedMotion}
-                />
-              </group>
-            );
-          })}
-        </Suspense>
-      </ModelErrorBoundary>
+      {requested.map((fragId) => (
+        <ModelSlot
+          key={fragId}
+          fragranceId={fragId}
+          visible={fragId === shownRef.current}
+          onReady={handleReady}
+          onWarmed={handleWarmed}
+          capLiftRef={capLiftRef}
+          reducedMotion={reducedMotion}
+        />
+      ))}
     </group>
   );
 }
