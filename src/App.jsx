@@ -147,7 +147,7 @@ export default function App() {
       />
 
       {/* Minimal Luxury Top Navigation */}
-      <header className="fixed top-0 left-0 right-0 z-40 h-16 px-6 sm:px-12 flex items-center justify-between bg-[#030504]/80 backdrop-blur-md border-b border-[#D4AF37]/10">
+      <header className="fixed top-0 left-0 right-0 z-40 h-16 max-md:h-12 px-6 max-md:px-4 sm:px-12 flex items-center justify-between bg-[#030504]/80 backdrop-blur-md border-b border-[#D4AF37]/10">
         <button
           onClick={() => window.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' })}
           className="pointer-events-auto font-monument text-lg sm:text-xl tracking-[0.32em] text-[#F5F0E6] hover:text-[#D4AF37] transition-colors cursor-pointer"
@@ -178,7 +178,7 @@ export default function App() {
 
         <button
           onClick={() => setModalOpen(true)}
-          className="pointer-events-auto px-4 py-2 border border-[#D4AF37]/45 text-[10px] tracking-[0.26em] uppercase text-[#E8C97A] hover:bg-[#D4AF37] hover:text-[#030504] transition-all cursor-pointer"
+          className="pointer-events-auto px-4 py-2 max-md:px-3 max-md:py-1.5 border border-[#D4AF37]/45 text-[10px] max-md:text-[9px] tracking-[0.26em] uppercase text-[#E8C97A] hover:bg-[#D4AF37] hover:text-[#030504] transition-all cursor-pointer"
         >
           Private Atelier
         </button>
@@ -260,8 +260,8 @@ export default function App() {
       {/* ========================================================= */}
       <section id="fragrances" className="relative z-10 pt-24">
         {/* Sticky Fragrance Switcher Pill */}
-        <div className="sticky top-[74px] z-30 flex justify-center px-4 pointer-events-none">
-          <div className="glass-panel pointer-events-auto inline-flex flex-wrap justify-center gap-1 sm:gap-2 p-1.5 rounded-full">
+        <div className="sticky top-[74px] max-md:top-[54px] z-30 flex justify-center px-4 pointer-events-none">
+          <div className="glass-panel pointer-events-auto inline-flex flex-wrap justify-center gap-1 sm:gap-2 p-1.5 max-md:p-1 rounded-full">
             {FRAGRANCES.map((frag) => {
               const isSelected = activeFragrance === frag.id;
               return (
@@ -289,76 +289,43 @@ export default function App() {
             key={frag.id}
             id={`fragrance-${frag.id}`}
             data-frag={frag.id}
-            className="min-h-screen flex items-end md:items-center px-5 sm:px-14 pt-32 pb-8 md:pb-20"
+            className="min-h-screen flex items-end lg:items-center px-3 sm:px-14 pt-24 md:pt-32 pb-3 sm:pb-10 lg:pb-20"
           >
             <div
-              className="frag-card glass-panel w-full max-w-md p-6 sm:p-9"
+              className="frag-card glass-panel w-full max-w-[19rem] sm:max-w-[24rem] mx-auto sm:mx-0 px-3 py-2.5 sm:px-5 sm:py-4"
               style={{ '--accent': frag.theme.accentHex }}
               onPointerMove={handleCardMove}
               onPointerLeave={handleCardLeave}
             >
-              <div className="flex items-center justify-between gap-4">
-                <span
-                  className="text-[10px] tracking-[0.34em] uppercase"
-                  style={{ color: frag.theme.accentHex }}
-                >
-                  {frag.theme.worldLabel}
-                </span>
-                <span className="text-[10px] tracking-[0.2em] uppercase text-[#F5F0E6]/50">
-                  {frag.origin}
-                </span>
-              </div>
-
-              <h3 className="mt-3 font-monument text-3xl sm:text-4xl tracking-[0.14em] text-[#F5F0E6]">
-                {frag.name}
-              </h3>
-              <p className="mt-2 font-editorial italic text-xl text-[#E8C97A]">
-                {frag.tagline}
-              </p>
-
-              <p className="frag-desc mt-5 pl-4 text-sm text-[#F5F0E6]/80 leading-[1.75]">
-                {frag.description}
-              </p>
-
-              <div className="mt-7">
-                <span className="block text-[9px] tracking-[0.36em] uppercase text-[#D4AF37]/80 mb-3">
-                  Olfactory Notes
-                </span>
-                <dl className="frag-notes text-xs">
-                  {[
-                    ['Top', frag.notes.top],
-                    ['Heart', frag.notes.heart],
-                    ['Base', frag.notes.base]
-                  ].map(([label, value]) => (
-                    <div key={label} className="flex items-baseline gap-4 py-2.5">
-                      <dt className="w-14 shrink-0 text-[10px] text-[#F5F0E6]/50 uppercase tracking-[0.24em]">
-                        {label}
-                      </dt>
-                      <dd className="flex-1 text-[#F5F0E6]/90 font-editorial text-[15px] leading-snug">
-                        {value}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-
-              <div className="mt-7 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-                <span className="text-[10px] tracking-[0.22em] uppercase text-[#D4AF37]">
-                  {frag.concentration}
-                </span>
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="font-monument text-[17px] sm:text-[22px] leading-tight tracking-[0.12em] text-[#F5F0E6] whitespace-nowrap">
+                  {frag.name}
+                </h3>
                 <button
                   onClick={() => {
                     setActiveFragrance(frag.id);
                     setModalOpen(true);
                   }}
-                  className="group whitespace-nowrap text-[11px] tracking-[0.24em] uppercase text-[#F5F0E6] border-b border-[#D4AF37]/60 pb-1 hover:text-[#D4AF37] hover:border-[#D4AF37] transition-colors cursor-pointer"
+                  aria-label={`Explore ${frag.name}`}
+                  className="group -m-2 p-2 shrink-0 whitespace-nowrap text-[10px] tracking-[0.18em] uppercase text-[#3fd39f] hover:text-[#E8C97A] transition-colors cursor-pointer"
                 >
-                  Explore Edition{' '}
+                  Explore{' '}
                   <span className="inline-block transition-transform duration-300 ease-out group-hover:translate-x-1">
                     →
                   </span>
                 </button>
               </div>
+
+              <p className="mt-0.5 sm:mt-1 font-editorial italic text-[14px] sm:text-[17px] leading-snug text-[#E8C97A]">
+                {frag.tagline}
+              </p>
+
+              {/* The lead note of each tier; the full pyramid is in the Explore window */}
+              <p className="mt-1 sm:mt-2 font-editorial text-[12.5px] sm:text-[14.5px] leading-snug text-[#F5F0E6]/80">
+                {[frag.notes.top, frag.notes.heart, frag.notes.base]
+                  .map((tier) => tier.split(' · ')[0])
+                  .join(' · ')}
+              </p>
             </div>
           </article>
         ))}

@@ -22,8 +22,12 @@ const FLOAT_STYLE = {
 };
 
 // Only the opening bottle is fetched up front; the others load one at a time
-// once it is on screen (see PerfumeBottle below).
-useGLTF.preload(MODEL_MAP.original, DRACO_PATH);
+// once it is on screen (see PerfumeBottle below). The Draco decoder is fetched
+// alongside it; on its own it is only requested after the model has downloaded.
+useGLTF.preload(MODEL_MAP.original, DRACO_PATH, true, (loader) =>
+  // Deferred: drei attaches the decoder to the loader right after this callback
+  queueMicrotask(() => loader.dracoLoader?.preload())
+);
 
 /**
  * Computes bounding box strictly from actual Mesh nodes so stray Blender

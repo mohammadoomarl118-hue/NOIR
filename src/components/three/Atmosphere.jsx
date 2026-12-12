@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { MeshReflectorMaterial, RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
@@ -362,6 +362,53 @@ const ROUND_VASE = [
   [0.054, 0.25], [0.04, 0.25]
 ].map(([x, y]) => new THREE.Vector2(x, y));
 
+// Draws the static meshes inside as one mesh per material and side of the room:
+// the same geometry in far fewer draw calls (the decor is redrawn in every render
+// pass). Sides stay separate so off-screen decor is still skipped on narrow screens.
+function MergedStatic({ children }) {
+  const ref = useRef();
+
+  useLayoutEffect(() => {
+    const root = ref.current;
+    root.updateWorldMatrix(true, true);
+    const toRoot = root.matrixWorld.clone().invert();
+    const batches = new Map();
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      const side = Math.sign(o.matrixWorld.elements[12]); // world x: left or right
+      const key = `${o.material.uuid} ${o.castShadow} ${o.receiveShadow} ${side}`;
+      batches.set(key, [...(batches.get(key) || []), o]);
+    });
+
+    const added = [];
+    batches.forEach((meshes) => {
+      if (meshes.length < 2) return;
+      const parts = meshes.map((m) =>
+        m.geometry.clone().applyMatrix4(toRoot.clone().multiply(m.matrixWorld))
+      );
+      const geometry = mergeGeometries(parts);
+      parts.forEach((p) => p.dispose());
+      if (!geometry) return; // incompatible geometries: keep the separate meshes
+
+      const mesh = new THREE.Mesh(geometry, meshes[0].material);
+      mesh.castShadow = meshes[0].castShadow;
+      mesh.receiveShadow = meshes[0].receiveShadow;
+      meshes.forEach((m) => (m.visible = false));
+      root.add(mesh);
+      added.push({ mesh, meshes });
+    });
+
+    return () =>
+      added.forEach(({ mesh, meshes }) => {
+        root.remove(mesh);
+        mesh.geometry.dispose();
+        meshes.forEach((m) => (m.visible = true));
+      });
+  }, []);
+
+  return <group ref={ref}>{children}</group>;
+}
+
 function RoomDecor() {
   const mats = useMemo(
     () => ({
@@ -389,7 +436,7 @@ function RoomDecor() {
   );
 
   return (
-    <group>
+    <MergedStatic>
       {/* Floating oak shelves: slim with softened edges */}
       {SHELVES.map(([x, y, w], i) => (
         <RoundedBox
@@ -442,7 +489,7 @@ function RoomDecor() {
       <LeafyPlant position={[3.75, FLOOR_Y, -2.75]} scale={0.85} leaves={6} height={0.45} potMat={mats.terracotta} {...plant} />
       <LeafyPlant position={[4.5, FLOOR_Y, -2.6]} scale={1.1} leaves={8} potMat={mats.terracotta} {...plant} />
       <LeafyPlant position={[5.5, FLOOR_Y, -2.85]} scale={1.45} leaves={9} height={0.7} potMat={mats.stoneware} {...plant} />
-    </group>
+    </MergedStatic>
   );
 }
 
@@ -468,6 +515,7 @@ export default function Atmosphere({
   );
 
   const particlesRef = useRef();
+  const finalBeamMeshRef = useRef();
   const mistRef = useRef();
   const woodSlat = useMemo(() => createWoodSlatTexture(), []);
 
@@ -596,6 +644,8 @@ export default function Atmosphere({
 
     finalSpotBeamMat.uniforms.uTime.value = t;
     finalSpotBeamMat.uniforms.uOpacity.value = 0.34 * finalBoost;
+    // Not drawn while fully transparent (it only shows in the final scene)
+    if (finalBeamMeshRef.current) finalBeamMeshRef.current.visible = finalBoost > 0;
 
     if (particlesRef.current && !reducedMotion) {
       particlesRef.current.rotation.y = t * 0.025;
@@ -652,6 +702,7 @@ export default function Atmosphere({
 
       {/* Final Scene Narrow Golden Beam */}
       <mesh
+        ref={finalBeamMeshRef}
         position={[0, 3.3, 0.15]}
         rotation={[0, 0, 0]}
         material={finalSpotBeamMat}
